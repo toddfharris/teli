@@ -26,6 +26,37 @@ Teli's Settings tab; it's kept in the keychain. Album search uses MusicBrainz an
 needs no key. Anything the catalogues don't have can be added by hand from the
 Add tab's toolbar button.
 
+## Bulk import
+
+Add tab → ⋯ → **Import a list**. Paste titles (or pick a `.csv`/`.txt` file),
+Teli matches them against the catalogue, you review the matches, then it walks you
+through them.
+
+The parser handles what people actually paste: one title per line, numbered lists,
+bullets, `Title (2002)`, `Title [2002]`, `Title 2002`, and Letterboxd or IMDb CSV
+exports with quoted fields. Duplicates collapse case-insensitively, keeping
+whichever copy knows the year.
+
+Matching is graded — exact, likely, check this, no match. Confident matches are
+pre-selected; anything weaker is flagged, and tapping a row lets you pick a
+different match or leave the title out. Titles already in your rankings are
+detected and skipped rather than duplicated.
+
+### Bucketing and placing are separate steps
+
+This is the important bit for a large backlog. A total order genuinely costs
+~n·log(n) comparisons — 200 shows is over a thousand questions, which nobody is
+doing in one sitting. So the two halves are split:
+
+- **Quick pass** — one tap per item: loved it, fine, didn't like it, or skip.
+  200 items, 200 taps. Undo is available for mis-taps.
+- **Placing** — comparisons that slot each entry into its bucket's order, reached
+  from the banner on the Rankings tab. Each placement commits as it resolves, so
+  you can stop any time and pick up later.
+
+Unplaced entries appear in your list immediately with a mid-band score, which is
+an honest summary of what's known: the bucket, but not the position yet.
+
 ## How ranking works
 
 1. **Bucket it.** Loved it / It was fine / Didn't like it. This splits each list
@@ -99,6 +130,27 @@ rather than a migration — a season is just an item whose parent is its show.
 ~33,700 checks covering exhaustive placement correctness (every bucket size up to
 200 × every possible rank), comparison-count guarantees, tie handling, genre-pivot
 convergence, score monotonicity, band containment, and cross-bucket ordering.
+
+## Known issue: MusicBrainz can't rank canonical albums
+
+MusicBrainz search returns a relevance score, not a popularity score, so every
+exact title match comes back scored 100 and ordering among them is effectively
+arbitrary. Searching "Sgt. Pepper's Lonely Hearts Club Band" returns 25 tribute
+and covers albums; The Beatles' original is not among them.
+
+`TitleMatcher` breaks such ties by earliest release date, which helps (a 1967
+result beats a 2004 one) but can't conjure a record the API didn't return. TV and
+movies are unaffected — TMDB's `popularity` is real signal and works well.
+
+The fix is a music source that ranks by popularity. The iTunes Search API is
+keyless, needs no OAuth, and returns the right album first for every case tested:
+
+```bash
+curl -s "https://itunes.apple.com/search?term=Sgt+Pepper&entity=album&limit=3"
+```
+
+That would be a drop-in replacement for `MusicBrainzClient` behind the existing
+`SearchResult` abstraction.
 
 ## Roadmap
 

@@ -18,8 +18,8 @@ struct RankingStore {
 
     // MARK: - Reads
 
-    /// Entries in one bucket, best first.
-    func bucket(_ list: MediaList, _ sentiment: Sentiment) -> [RankedEntry] {
+    /// Every entry in one bucket, placed or not.
+    private func allInBucket(_ list: MediaList, _ sentiment: Sentiment) -> [RankedEntry] {
         let listRaw = list.rawValue
         let sentimentRaw = sentiment.rawValue
         let descriptor = FetchDescriptor<RankedEntry>(
@@ -29,7 +29,25 @@ struct RankingStore {
         return (try? context.fetch(descriptor)) ?? []
     }
 
-    /// Every entry in a list, in global rank order.
+    /// Placed entries in one bucket, best first. This is the ordered list that
+    /// comparisons search against, so unplaced entries must stay out of it.
+    func bucket(_ list: MediaList, _ sentiment: Sentiment) -> [RankedEntry] {
+        allInBucket(list, sentiment).filter { !$0.needsPlacement }
+    }
+
+    /// Entries that have a bucket but no position in it yet, oldest first.
+    func unplaced(_ list: MediaList, _ sentiment: Sentiment) -> [RankedEntry] {
+        allInBucket(list, sentiment)
+            .filter(\.needsPlacement)
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// Everything in a list still awaiting placement, best bucket first.
+    func allUnplaced(in list: MediaList) -> [RankedEntry] {
+        Sentiment.ranked.flatMap { unplaced(list, $0) }
+    }
+
+    /// Every placed entry in a list, in global rank order.
     func allEntries(in list: MediaList) -> [RankedEntry] {
         Sentiment.ranked.flatMap { bucket(list, $0) }
     }
@@ -119,6 +137,57 @@ struct RankingStore {
         entries.insert(entry, at: clamped)
         renumberAndRescore(entries, sentiment: sentiment)
         return entry
+    }
+
+    /// Add an entry with a bucket but no position — the bulk-import path.
+    ///
+    /// No comparisons are asked. The score shown is the band midpoint, which is an
+    /// honest summary of what we know: the bucket, but not the ordering.
+    @discardableResult
+    func insertUnplaced(
+        item: MediaItem,
+        list: MediaList,
+        sentiment: Sentiment,
+        notes: String = ""
+    ) -> RankedEntry {
+        let entry = RankedEntry(
+            item: item,
+            list: list,
+            sentiment: sentiment,
+            rankInBucket: -1,
+            needsPlacement: true,
+            score: sentiment.band.midpoint,
+            notes: notes
+        )
+        context.insert(entry)
+        return entry
+    }
+
+    /// Give an unplaced entry its position, then renumber and rescore the bucket.
+    func place(_ entry: RankedEntry, at index: Int) {
+        guard entry.needsPlacement else { return }
+        var entries = bucket(entry.list, entry.sentiment)
+        let clamped = min(max(index, 0), entries.count)
+
+        entry.needsPlacement = false
+        entry.rankInBucket = clamped
+        entry.updatedAt = .now
+
+        entries.insert(entry, at: clamped)
+        renumberAndRescore(entries, sentiment: entry.sentiment)
+    }
+
+    /// Move an entry back to the unplaced pile, e.g. to redo its comparisons
+    /// without losing the bucket judgement or the notes.
+    func unplace(_ entry: RankedEntry) {
+        guard !entry.needsPlacement else { return }
+        let list = entry.list
+        let sentiment = entry.sentiment
+        entry.needsPlacement = true
+        entry.rankInBucket = -1
+        entry.score = sentiment.band.midpoint
+        entry.updatedAt = .now
+        renumberAndRescore(bucket(list, sentiment), sentiment: sentiment)
     }
 
     /// Remove an entry and close the gap it leaves.

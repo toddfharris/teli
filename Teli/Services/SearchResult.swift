@@ -24,20 +24,6 @@ struct SearchResult: Identifiable, Hashable, Sendable {
             .joined(separator: " · ")
     }
 
-    /// Build the persistent item this result stands for.
-    func makeItem() -> MediaItem {
-        MediaItem(
-            kind: kind,
-            title: title,
-            year: year,
-            overview: overview,
-            genres: genres,
-            credit: credit,
-            artworkURLString: artworkURLString,
-            externalID: id
-        )
-    }
-
     /// A hand-entered item, for things the catalogues don't have (or when no TMDB
     /// key is configured yet).
     static func manual(title: String, year: Int?, kind: MediaKind) -> SearchResult {

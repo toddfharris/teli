@@ -404,6 +404,381 @@ do {
     checkEqual(Sentiment.ranked.count, Sentiment.allCases.count, "ranked covers every sentiment")
 }
 
+// MARK: - ImportParser: plain lists
+
+do {
+    let titles = ImportParser.parse("""
+    The Wire
+    Severance
+    Breaking Bad
+    """)
+    checkEqual(titles.count, 3, "three plain lines yield three titles")
+    checkEqual(titles.map(\.title), ["The Wire", "Severance", "Breaking Bad"], "order preserved")
+    check(titles.allSatisfy { $0.year == nil }, "no years present")
+}
+
+do {
+    // Blank lines, stray whitespace, and trailing newlines are noise.
+    let titles = ImportParser.parse("\n\n  The Wire  \n\n\nSeverance\n   \n")
+    checkEqual(titles.map(\.title), ["The Wire", "Severance"], "blank lines and padding ignored")
+}
+
+do {
+    checkEqual(ImportParser.parse("").count, 0, "empty input yields nothing")
+    checkEqual(ImportParser.parse("   \n\n  ").count, 0, "whitespace-only input yields nothing")
+}
+
+// MARK: - ImportParser: list decoration
+
+do {
+    let titles = ImportParser.parse("""
+    1. The Wire
+    2) Severance
+    3: Breaking Bad
+    - Mad Men
+    * Fleabag
+    • Atlanta
+    """)
+    checkEqual(
+        titles.map(\.title),
+        ["The Wire", "Severance", "Breaking Bad", "Mad Men", "Fleabag", "Atlanta"],
+        "numbered and bulleted decoration stripped"
+    )
+}
+
+do {
+    // A numeric title must survive.
+    checkEqual(ImportParser.parse("1984").map(\.title), ["1984"], "a bare year-like title is kept")
+    checkEqual(ImportParser.parse("24").map(\.title), ["24"], "the show 24 is not a list marker")
+    checkEqual(ImportParser.parse("30 Rock").map(\.title), ["30 Rock"], "leading number kept when part of title")
+    checkEqual(ImportParser.parse("9-1-1").map(\.title), ["9-1-1"], "hyphenated numeric title kept")
+}
+
+do {
+    // A hyphen that belongs to the title isn't a bullet.
+    checkEqual(ImportParser.stripListMarker("-The Wire"), "The Wire", "bare hyphen bullet stripped")
+    checkEqual(ImportParser.stripListMarker("- The Wire"), "The Wire", "hyphen-space bullet stripped")
+}
+
+// MARK: - ImportParser: years
+
+do {
+    let titles = ImportParser.parse("""
+    The Wire (2002)
+    Severance [2022]
+    Breaking Bad 2008
+    """)
+    checkEqual(titles.map(\.title), ["The Wire", "Severance", "Breaking Bad"], "years split off titles")
+    checkEqual(titles.map(\.year), [2002, 2022, 2008], "years captured")
+}
+
+do {
+    // Parenthetical text that isn't a year stays part of the title.
+    let titles = ImportParser.parse("The Office (US)")
+    checkEqual(titles.map(\.title), ["The Office (US)"], "non-year parenthetical preserved")
+    checkEqual(titles.first?.year, Int?.none, "no year parsed from (US)")
+}
+
+do {
+    checkEqual(ImportParser.parseYear("2002"), 2002, "four digits parse")
+    checkEqual(ImportParser.parseYear("02"), Int?.none, "two digits rejected")
+    checkEqual(ImportParser.parseYear("20022"), Int?.none, "five digits rejected")
+    checkEqual(ImportParser.parseYear("abcd"), Int?.none, "letters rejected")
+    checkEqual(ImportParser.parseYear("1200"), Int?.none, "implausibly early year rejected")
+    checkEqual(ImportParser.parseYear(" 1999 "), 1999, "padding tolerated")
+}
+
+do {
+    // Numbered list plus a year on the same line.
+    let titles = ImportParser.parse("12. Twin Peaks (1990)")
+    checkEqual(titles.map(\.title), ["Twin Peaks"], "marker and year both stripped")
+    checkEqual(titles.map(\.year), [1990], "year kept from decorated line")
+}
+
+// MARK: - ImportParser: CSV
+
+do {
+    // A Letterboxd-style export.
+    let titles = ImportParser.parse("""
+    Date,Name,Year,Letterboxd URI
+    2024-01-05,Past Lives,2023,https://boxd.it/abc
+    2024-02-11,Aftersun,2022,https://boxd.it/def
+    """)
+    checkEqual(titles.map(\.title), ["Past Lives", "Aftersun"], "CSV title column found")
+    checkEqual(titles.map(\.year), [2023, 2022], "CSV year column used")
+}
+
+do {
+    // Titles containing commas must survive quoting.
+    let titles = ImportParser.parse("""
+    Title,Year
+    "Crouching Tiger, Hidden Dragon",2000
+    "Hello, Goodbye",2019
+    """)
+    checkEqual(
+        titles.map(\.title),
+        ["Crouching Tiger, Hidden Dragon", "Hello, Goodbye"],
+        "quoted commas kept inside the field"
+    )
+    checkEqual(titles.map(\.year), [2000, 2019], "years still read correctly")
+}
+
+do {
+    // Escaped quotes inside a quoted field.
+    let fields = ImportParser.splitCSVRow("\"He said \"\"hi\"\"\",2020")
+    checkEqual(fields.count, 2, "escaped quotes don't split the field")
+    checkEqual(fields[0], "He said \"hi\"", "escaped quotes unescaped")
+}
+
+do {
+    // Header naming varies between services.
+    for header in ["Title", "Name", "Show", "Series"] {
+        let titles = ImportParser.parse("\(header)\nThe Wire")
+        checkEqual(titles.map(\.title), ["The Wire"], "single-column CSV with header '\(header)' still parses as plain")
+    }
+}
+
+do {
+    // A CSV with no recognisable title column shouldn't silently drop everything;
+    // it falls back to treating lines as titles.
+    let titles = ImportParser.parse("""
+    Foo,Bar
+    alpha,beta
+    """)
+    check(!titles.isEmpty, "unrecognised CSV falls back rather than returning nothing")
+}
+
+do {
+    // Comma-containing single line must not be mistaken for CSV.
+    let titles = ImportParser.parse("Bob's Burgers, Archer")
+    checkEqual(titles.count, 1, "one line without a header is one title, not CSV")
+}
+
+do {
+    // A CSV row missing the title column is skipped, not crashed on.
+    let titles = ImportParser.parse("""
+    Name,Year
+    The Wire,2002
+
+    ,2010
+    """)
+    checkEqual(titles.map(\.title), ["The Wire"], "rows with an empty title are dropped")
+}
+
+// MARK: - ImportParser: dedupe
+
+do {
+    let titles = ImportParser.parse("""
+    The Wire
+    the wire
+    THE WIRE
+    Severance
+    """)
+    checkEqual(titles.map(\.title), ["The Wire", "Severance"], "case-insensitive duplicates removed")
+}
+
+do {
+    // When a duplicate carries a year and the first didn't, keep the richer one.
+    let titles = ImportParser.parse("""
+    The Wire
+    The Wire (2002)
+    """)
+    checkEqual(titles.count, 1, "duplicate collapsed")
+    checkEqual(titles.first?.year, 2002, "the year-bearing duplicate wins")
+}
+
+do {
+    // Order must follow first appearance.
+    let titles = ImportParser.parse("Zulu\nAlpha\nZulu\nMike")
+    checkEqual(titles.map(\.title), ["Zulu", "Alpha", "Mike"], "first-appearance order preserved")
+}
+
+// MARK: - ImportParser: scale
+
+do {
+    // A big paste should parse without pathological behaviour.
+    let lines = (1...500).map { "Show Number \($0) (20\(String(format: "%02d", $0 % 25)))" }
+    let titles = ImportParser.parse(lines.joined(separator: "\n"))
+    checkEqual(titles.count, 500, "500 distinct lines all parse")
+    check(titles.allSatisfy { $0.year != nil }, "every year parsed in bulk")
+    check(titles.allSatisfy { !$0.title.contains("(") }, "no stray parens left in bulk titles")
+}
+
+// MARK: - TitleMatcher: normalization
+
+do {
+    checkEqual(TitleMatcher.normalize("The Office"), "office", "leading article dropped")
+    checkEqual(TitleMatcher.normalize("the office"), "office", "case folded")
+    checkEqual(TitleMatcher.normalize("Office, The"), "office", "sort-order title normalized")
+    checkEqual(TitleMatcher.normalize("Bob's Burgers"), "bobs burgers", "punctuation removed")
+    checkEqual(TitleMatcher.normalize("Amélie"), "amelie", "diacritics folded")
+    checkEqual(TitleMatcher.normalize("  Fargo   "), "fargo", "whitespace collapsed")
+    checkEqual(TitleMatcher.normalize("9-1-1"), "9 1 1", "digits preserved")
+    checkEqual(TitleMatcher.normalize("A Man on the Inside"), "man on the inside", "only leading article dropped")
+    checkEqual(TitleMatcher.normalize(""), "", "empty stays empty")
+    checkEqual(TitleMatcher.normalize("!!!"), "", "punctuation-only normalizes to empty")
+}
+
+do {
+    // Equivalent spellings must collide.
+    let variants = ["The Wire", "the wire", "THE WIRE", "Wire, The", "  The   Wire  "]
+    let normalized = Set(variants.map(TitleMatcher.normalize))
+    checkEqual(normalized.count, 1, "all spellings of The Wire normalize alike: \(normalized)")
+}
+
+// MARK: - TitleMatcher: confidence
+
+func makeResult(_ title: String, year: Int?, relevance: Double = 1) -> SearchResult {
+    SearchResult(
+        id: "test:\(title):\(year ?? 0)",
+        kind: .tvShow,
+        title: title,
+        year: year,
+        overview: "",
+        genres: [],
+        credit: "",
+        artworkURLString: nil,
+        relevance: relevance
+    )
+}
+
+func makeImported(_ title: String, year: Int? = nil) -> ImportedTitle {
+    ImportedTitle(title: title, year: year, sourceLine: title)
+}
+
+do {
+    // Title matches, no year supplied — nothing to contradict it.
+    checkEqual(
+        TitleMatcher.confidence(of: makeResult("The Wire", year: 2002), for: makeImported("The Wire")),
+        .exact,
+        "title match with no expected year is exact"
+    )
+    // Title and year both match.
+    checkEqual(
+        TitleMatcher.confidence(of: makeResult("The Wire", year: 2002), for: makeImported("The Wire", year: 2002)),
+        .exact,
+        "title and year match is exact"
+    )
+    // Year off by one is tolerated.
+    checkEqual(
+        TitleMatcher.confidence(of: makeResult("The Wire", year: 2002), for: makeImported("The Wire", year: 2003)),
+        .exact,
+        "a year off by one still counts as exact"
+    )
+    // Year badly wrong — probably a remake.
+    checkEqual(
+        TitleMatcher.confidence(of: makeResult("The Office", year: 2005), for: makeImported("The Office", year: 2001)),
+        .likely,
+        "same title, distant year is only likely"
+    )
+}
+
+do {
+    // Substring relationships.
+    checkEqual(
+        TitleMatcher.confidence(of: makeResult("Fargo: Season 1", year: 2014), for: makeImported("Fargo", year: 2014)),
+        .likely,
+        "subtitle plus matching year is likely"
+    )
+    checkEqual(
+        TitleMatcher.confidence(of: makeResult("Fargo: Season 1", year: 2014), for: makeImported("Fargo")),
+        .uncertain,
+        "subtitle without a year to corroborate is uncertain"
+    )
+    checkEqual(
+        TitleMatcher.confidence(of: makeResult("Breaking Bad", year: 2008), for: makeImported("The Wire")),
+        .none,
+        "unrelated titles do not match"
+    )
+}
+
+do {
+    // Empty or punctuation-only input can't match anything.
+    checkEqual(
+        TitleMatcher.confidence(of: makeResult("The Wire", year: 2002), for: makeImported("???")),
+        .none,
+        "unnormalizable query matches nothing"
+    )
+}
+
+// MARK: - TitleMatcher: ranking
+
+do {
+    // Best confidence wins regardless of catalogue order.
+    let results = [
+        makeResult("Fargo: Season 1", year: 2014, relevance: 99),
+        makeResult("Fargo", year: 1996, relevance: 5),
+    ]
+    let ranked = TitleMatcher.rank(results, for: makeImported("Fargo", year: 1996))
+    checkEqual(ranked.best, .exact, "an exact match is found")
+    checkEqual(ranked.ordered.first?.year, 1996, "the exact match sorts first despite lower relevance")
+    checkEqual(ranked.ordered.count, 2, "all results retained as alternatives")
+}
+
+do {
+    // Within equal confidence, popularity breaks the tie.
+    let results = [
+        makeResult("The Wire", year: 2002, relevance: 3),
+        makeResult("The Wire", year: 2002, relevance: 50),
+    ]
+    let ranked = TitleMatcher.rank(results, for: makeImported("The Wire"))
+    checkEqual(ranked.ordered.first?.relevance, 50, "more popular exact match wins the tie")
+}
+
+do {
+    // The real failure this tie-break exists for: MusicBrainz scores a 2004
+    // tribute album identically to The Beatles' 1967 original, because its score
+    // is text relevance rather than popularity. Oldest release should win.
+    let results = [
+        makeResult("Sgt. Pepper's Lonely Hearts Club Band", year: 2004, relevance: 100),
+        makeResult("Sgt. Pepper's Lonely Hearts Club Band", year: 1967, relevance: 100),
+    ]
+    let ranked = TitleMatcher.rank(results, for: makeImported("Sgt. Pepper's Lonely Hearts Club Band"))
+    checkEqual(ranked.ordered.first?.year, 1967, "the original beats the tribute album")
+    checkEqual(ranked.best, .exact, "still an exact match")
+}
+
+do {
+    // Relevance must still outrank recency — TMDB popularity is real signal.
+    let results = [
+        makeResult("Fargo", year: 2014, relevance: 90),
+        makeResult("Fargo", year: 1996, relevance: 10),
+    ]
+    let ranked = TitleMatcher.rank(results, for: makeImported("Fargo"))
+    checkEqual(ranked.ordered.first?.year, 2014, "popularity outranks the year tie-break")
+}
+
+do {
+    // A yearless result must not win a tie by default.
+    let results = [
+        makeResult("Unknown Album", year: nil, relevance: 50),
+        makeResult("Unknown Album", year: 1990, relevance: 50),
+    ]
+    let ranked = TitleMatcher.rank(results, for: makeImported("Unknown Album"))
+    checkEqual(ranked.ordered.first?.year, 1990, "a dated result beats an undated one in a tie")
+}
+
+do {
+    let empty = TitleMatcher.rank([], for: makeImported("Anything"))
+    checkEqual(empty.best, .none, "no results means no confidence")
+    check(empty.ordered.isEmpty, "no results means no options")
+}
+
+do {
+    // A pile of irrelevant results must report no match rather than picking one.
+    let results = [makeResult("Succession", year: 2018), makeResult("Barry", year: 2018)]
+    let ranked = TitleMatcher.rank(results, for: makeImported("The Sopranos", year: 1999))
+    checkEqual(ranked.best, .none, "irrelevant results report no match")
+    check(ranked.best.needsReview, "a no-match result must be flagged for review")
+}
+
+do {
+    check(MatchConfidence.exact.needsReview == false, "exact matches don't need review")
+    check(MatchConfidence.likely.needsReview == false, "likely matches don't need review")
+    check(MatchConfidence.uncertain.needsReview, "uncertain matches need review")
+    check(MatchConfidence.none.needsReview, "no-match needs review")
+}
+
 // MARK: - Report
 
 if failures.isEmpty {

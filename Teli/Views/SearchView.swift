@@ -10,6 +10,7 @@ struct SearchView: View {
     @State private var itemToRank: MediaItem?
     @State private var manualTitle: String = ""
     @State private var showingManualEntry = false
+    @State private var showingImport = false
     @State private var confirmation: String?
 
     private var store: RankingStore { RankingStore(context: context) }
@@ -39,13 +40,25 @@ struct SearchView: View {
                 // Always reachable, not just when there are results — otherwise
                 // there's no way to add anything before a TMDB key is configured.
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        manualTitle = coordinator.query
-                        showingManualEntry = true
+                    Menu {
+                        Button {
+                            showingImport = true
+                        } label: {
+                            Label("Import a list", systemImage: "square.and.arrow.down")
+                        }
+                        Button {
+                            manualTitle = coordinator.query
+                            showingManualEntry = true
+                        } label: {
+                            Label("Add by hand", systemImage: "square.and.pencil")
+                        }
                     } label: {
-                        Label("Add by hand", systemImage: "square.and.pencil")
+                        Label("More", systemImage: "ellipsis.circle")
                     }
                 }
+            }
+            .sheet(isPresented: $showingImport) {
+                ImportView(list: list)
             }
             .alert("Add by hand", isPresented: $showingManualEntry) {
                 TextField("Title", text: $manualTitle)

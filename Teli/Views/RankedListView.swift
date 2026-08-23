@@ -20,9 +20,9 @@ struct RankedListView: View {
         self._allEntries = Query(sort: \RankedEntry.rankInBucket, order: .forward)
     }
 
-    /// Entries for the visible list in true global rank order.
+    /// Placed entries for the visible list, in true global rank order.
     private var orderedEntries: [RankedEntry] {
-        let inList = allEntries.filter { $0.listRaw == list.rawValue }
+        let inList = allEntries.filter { $0.listRaw == list.rawValue && !$0.needsPlacement }
         let sorted = inList.sorted {
             if $0.sentiment.globalOrder != $1.sentiment.globalOrder {
                 return $0.sentiment.globalOrder < $1.sentiment.globalOrder
@@ -42,7 +42,7 @@ struct RankedListView: View {
     /// renumbers your #1.
     private var positionsByID: [UUID: Int] {
         let unfiltered = allEntries
-            .filter { $0.listRaw == list.rawValue }
+            .filter { $0.listRaw == list.rawValue && !$0.needsPlacement }
             .sorted {
                 if $0.sentiment.globalOrder != $1.sentiment.globalOrder {
                     return $0.sentiment.globalOrder < $1.sentiment.globalOrder
@@ -61,10 +61,20 @@ struct RankedListView: View {
                     .padding(.horizontal)
                     .padding(.bottom, 8)
 
-                if orderedEntries.isEmpty {
+                if orderedEntries.isEmpty && unplacedEntries.isEmpty {
                     emptyState
                 } else {
                     List {
+                        if !unplacedEntries.isEmpty {
+                            Section {
+                                NavigationLink {
+                                    PlacementQueueView(list: list)
+                                } label: {
+                                    unplacedBanner
+                                }
+                            }
+                        }
+
                         Section {
                             bucketSummary
                         }
@@ -107,6 +117,35 @@ struct RankedListView: View {
             }
             .sheet(item: $reRankItem) { item in
                 RankFlowView(item: item, list: list)
+            }
+        }
+    }
+
+    /// Entries bucketed but not yet ordered, best bucket first.
+    private var unplacedEntries: [RankedEntry] {
+        allEntries
+            .filter { $0.listRaw == list.rawValue && $0.needsPlacement }
+            .sorted {
+                if $0.sentiment.globalOrder != $1.sentiment.globalOrder {
+                    return $0.sentiment.globalOrder < $1.sentiment.globalOrder
+                }
+                return $0.createdAt < $1.createdAt
+            }
+    }
+
+    private var unplacedBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.up.arrow.down.circle.fill")
+                .font(.title2)
+                .foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(unplacedEntries.count == 1
+                     ? "1 waiting to be placed"
+                     : "\(unplacedEntries.count) waiting to be placed")
+                    .font(.subheadline.weight(.semibold))
+                Text("Answer a few comparisons to slot them into your order.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }

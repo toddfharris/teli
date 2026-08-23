@@ -12,6 +12,9 @@ swiftc -O -o "$BIN" \
     Teli/Models/Taxonomy.swift \
     Teli/Ranking/ScoreCalculator.swift \
     Teli/Ranking/RankingSession.swift \
+    Teli/Services/ImportParser.swift \
+    Teli/Services/SearchResult.swift \
+    Teli/Services/TitleMatcher.swift \
     Tests/main.swift
 
 "$BIN"
